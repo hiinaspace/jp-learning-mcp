@@ -581,6 +581,7 @@ version = "0.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
+    { name = "sqlalchemy" },
     { name = "sqlmodel" },
     { name = "thefuzz" },
 ]
@@ -599,6 +600,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastmcp", specifier = ">=2.11.3" },
+    { name = "sqlalchemy", specifier = ">=2.0.0" },
     { name = "sqlmodel", specifier = ">=0.0.22" },
     { name = "thefuzz", specifier = ">=0.22.1" },
 ]

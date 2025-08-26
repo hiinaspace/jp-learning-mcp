@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
+from sqlalchemy import desc
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from .models import Concept, Note, ReviewHistory
@@ -39,7 +39,7 @@ def get_human_readable_time(dt: datetime) -> str:
 class Database:
     """Database connection and operations manager."""
 
-    def __init__(self, database_path: Optional[str] = None):
+    def __init__(self, database_path: str | None = None):
         """Initialize database connection."""
         if database_path is None:
             # Default to jp_tutor.db in current directory
@@ -62,7 +62,7 @@ class Database:
             concepts = session.exec(statement).all()
             return list(concepts)
 
-    def get_concept_by_name(self, name: str) -> Optional[Concept]:
+    def get_concept_by_name(self, name: str) -> Concept | None:
         """Get a specific concept by name."""
         with self.get_session() as session:
             statement = select(Concept).where(Concept.name == name)
@@ -91,7 +91,8 @@ class Database:
             concept = session.exec(select(Concept).where(Concept.name == concept_name)).first()
 
             if not concept:
-                raise ValueError(f"Concept '{concept_name}' not found")
+                msg = f"Concept '{concept_name}' not found"
+                raise ValueError(msg)
 
             # Add the review
             review = ReviewHistory(concept_name=concept_name, difficulty=difficulty)
@@ -106,7 +107,7 @@ class Database:
     def get_all_notes(self) -> list[Note]:
         """Get all notes."""
         with self.get_session() as session:
-            statement = select(Note).order_by(Note.created_at.desc())
+            statement = select(Note).order_by(desc(Note.created_at))
             return list(session.exec(statement).all())
 
     def create_note(self, text: str) -> Note:
@@ -118,7 +119,7 @@ class Database:
             session.refresh(note)
             return note
 
-    def update_note(self, note_id: int, new_text: str) -> Optional[Note]:
+    def update_note(self, note_id: int, new_text: str) -> Note | None:
         """Update an existing note."""
         with self.get_session() as session:
             note = session.get(Note, note_id)
@@ -149,12 +150,14 @@ class Database:
             # Check if new name already exists
             existing = session.exec(select(Concept).where(Concept.name == new_name)).first()
             if existing:
-                raise ValueError(f"Concept '{new_name}' already exists")
+                msg = f"Concept '{new_name}' already exists"
+                raise ValueError(msg)
 
             # Get the old concept
             concept = session.exec(select(Concept).where(Concept.name == old_name)).first()
             if not concept:
-                raise ValueError(f"Concept '{old_name}' not found")
+                msg = f"Concept '{old_name}' not found"
+                raise ValueError(msg)
 
             # Update concept name and all related reviews
             concept.name = new_name

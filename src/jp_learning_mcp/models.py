@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
 
 from sqlmodel import Field, SQLModel
 
@@ -73,7 +72,7 @@ class DifficultyRating(str, Enum):
 class ReviewHistory(SQLModel, table=True):
     """Records individual review sessions for concepts."""
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     concept_name: str = Field(foreign_key="concept.name", description="Reference to the concept reviewed")
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     difficulty: DifficultyRating = Field(description="Anki-style difficulty rating")
@@ -82,7 +81,7 @@ class ReviewHistory(SQLModel, table=True):
 class Note(SQLModel, table=True):
     """Freeform teacher observations that persist between sessions."""
 
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     note_text: str = Field(description="Teacher observation or note")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     modified_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

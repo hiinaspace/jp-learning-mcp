@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import statistics
-from typing import Optional
 
 from fastmcp import FastMCP
 from thefuzz import fuzz
@@ -260,6 +259,28 @@ def split_concept(old_name: str, new_concepts: list[ConceptSplit]) -> str:
     return f"Split '{old_name}' into {len(created)} concepts: {', '.join(created)}"
 
 
+def _calculate_merged_stability(stabilities: list[float], strategy: str) -> float:
+    """Calculate merged stability based on strategy."""
+    if strategy == "worst":
+        return min(stabilities)
+    elif strategy == "best":
+        return max(stabilities)
+    else:  # average
+        return statistics.mean(stabilities)
+
+
+def _stability_to_difficulty(stability: float) -> str:
+    """Convert stability to difficulty rating."""
+    if stability >= 1.5:
+        return "easy"
+    elif stability >= 1.0:
+        return "good"
+    elif stability >= 0.7:
+        return "hard"
+    else:
+        return "again"
+
+
 @mcp.tool
 def merge_concepts(old_names: list[str], new_concept: ConceptMerge) -> str:
     """Merge multiple concepts into a single new concept.
@@ -282,15 +303,9 @@ def merge_concepts(old_names: list[str], new_concept: ConceptMerge) -> str:
             return f"Concept '{name}' not found"
         old_concepts.append(concept)
 
-    # Calculate merged stability based on strategy
+    # Calculate merged stability
     stabilities = [c.stability for c in old_concepts]
-
-    if new_concept.difficulty_strategy == "worst":
-        merged_stability = min(stabilities)
-    elif new_concept.difficulty_strategy == "best":
-        merged_stability = max(stabilities)
-    else:  # average
-        merged_stability = statistics.mean(stabilities)
+    merged_stability = _calculate_merged_stability(stabilities, new_concept.difficulty_strategy)
 
     # Create new concept
     try:
@@ -302,17 +317,8 @@ def merge_concepts(old_names: list[str], new_concept: ConceptMerge) -> str:
             concept.stability = merged_stability
             session.commit()
 
-        # Add an initial review based on the merged stability
-        # Convert stability to difficulty rating
-        if merged_stability >= 1.5:
-            initial_difficulty = "easy"
-        elif merged_stability >= 1.0:
-            initial_difficulty = "good"
-        elif merged_stability >= 0.7:
-            initial_difficulty = "hard"
-        else:
-            initial_difficulty = "again"
-
+        # Add initial review based on merged stability
+        initial_difficulty = _stability_to_difficulty(merged_stability)
         db.add_review(concept.name, initial_difficulty)
 
     except Exception as e:
@@ -325,7 +331,7 @@ def merge_concepts(old_names: list[str], new_concept: ConceptMerge) -> str:
     return f"Merged {len(old_names)} concepts ({', '.join(old_names)}) into '{new_concept.name}'"
 
 
-def find_similar_concept(name: str, threshold: int = 80) -> Optional[str]:
+def find_similar_concept(name: str, threshold: int = 80) -> str | None:
     """Find a concept with similar name using fuzzy matching.
 
     Args:
