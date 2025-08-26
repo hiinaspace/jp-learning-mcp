@@ -5,10 +5,12 @@ from __future__ import annotations
 import statistics
 
 from fastmcp import FastMCP
+from sqlmodel import select
 from thefuzz import fuzz
 
 from .database import Database, get_human_readable_time
 from .models import (
+    Concept,
     ConceptCreate,
     ConceptMerge,
     ConceptSplit,
@@ -240,11 +242,14 @@ def split_concept(old_name: str, new_concepts: list[ConceptSplit]) -> str:
             else:  # again
                 new_stability = old_stability * 0.5  # Much worse
 
-            # Update the concept's stability in database
+            # Update the concept's stability in database using its name
             with db.get_session() as session:
-                session.add(concept)
-                concept.stability = new_stability
-                session.commit()
+                # Get the concept fresh from this session
+                fresh_concept = session.exec(select(Concept).where(Concept.name == concept.name)).first()
+                if fresh_concept:
+                    fresh_concept.stability = new_stability
+                    session.add(fresh_concept)
+                    session.commit()
 
             # Add initial review based on split assessment
             db.add_review(concept.name, new_concept.initial_difficulty)
@@ -311,11 +316,14 @@ def merge_concepts(old_names: list[str], new_concept: ConceptMerge) -> str:
     try:
         concept = db.create_concept(new_concept.name, new_concept.description)
 
-        # Update stability in database
+        # Update stability in database using its name
         with db.get_session() as session:
-            session.add(concept)
-            concept.stability = merged_stability
-            session.commit()
+            # Get the concept fresh from this session
+            fresh_concept = session.exec(select(Concept).where(Concept.name == concept.name)).first()
+            if fresh_concept:
+                fresh_concept.stability = merged_stability
+                session.add(fresh_concept)
+                session.commit()
 
         # Add initial review based on merged stability
         initial_difficulty = _stability_to_difficulty(merged_stability)
