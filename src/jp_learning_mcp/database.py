@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+import platformdirs
 from sqlalchemy import desc
 from sqlmodel import Session, SQLModel, create_engine, select
 
@@ -42,8 +43,10 @@ class Database:
     def __init__(self, database_path: str | None = None):
         """Initialize database connection."""
         if database_path is None:
-            # Default to jp_tutor.db in current directory
-            database_path = "jp_tutor.db"
+            # Use platformdirs to get appropriate user data directory
+            data_dir = Path(platformdirs.user_data_dir("jp-learning-mcp", "hiina"))
+            data_dir.mkdir(parents=True, exist_ok=True)
+            database_path = data_dir / "jp_tutor.db"
 
         self.database_path = Path(database_path)
         self.engine = create_engine(f"sqlite:///{self.database_path}")

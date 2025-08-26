@@ -1,0 +1,352 @@
+{
+  "name": "JapaneseTutorMCP",
+  "instructions": null,
+  "fastmcp_version": "2.11.3",
+  "mcp_version": "1.13.1",
+  "server_version": null,
+  "tools": [
+    {
+      "key": "get_current_state",
+      "name": "get_current_state",
+      "description": "Load complete learning state with all concepts and notes.\n\nReturns current retrievability for all concepts with human-readable timestamps,\nplus all teacher notes. Called at session start to initialize AI context.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    },
+    {
+      "key": "batch_update_reviews",
+      "name": "batch_update_reviews",
+      "description": "Update review history for multiple concepts after a learning session.\n\nArgs:\n    reviews: List of concept names with their difficulty ratings\n\nReturns:\n    Summary of updates made",
+      "input_schema": {
+        "$defs": {
+          "DifficultyRating": {
+            "description": "Anki-style difficulty ratings for review performance.",
+            "enum": [
+              "again",
+              "hard",
+              "good",
+              "easy"
+            ],
+            "title": "DifficultyRating",
+            "type": "string"
+          },
+          "ReviewUpdate": {
+            "description": "Single review update for batch_update_reviews tool.",
+            "properties": {
+              "concept_name": {
+                "title": "Concept Name",
+                "type": "string"
+              },
+              "difficulty": {
+                "$ref": "#/$defs/DifficultyRating"
+              }
+            },
+            "required": [
+              "concept_name",
+              "difficulty"
+            ],
+            "title": "ReviewUpdate",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "reviews": {
+            "items": {
+              "$ref": "#/$defs/ReviewUpdate"
+            },
+            "title": "Reviews",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reviews"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    },
+    {
+      "key": "add_concepts",
+      "name": "add_concepts",
+      "description": "Create new learnable concepts.\n\nArgs:\n    concepts: List of concepts to create with names and descriptions\n\nReturns:\n    Summary of concepts created",
+      "input_schema": {
+        "$defs": {
+          "ConceptCreate": {
+            "description": "Model for creating new concepts.",
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "ConceptCreate",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "concepts": {
+            "items": {
+              "$ref": "#/$defs/ConceptCreate"
+            },
+            "title": "Concepts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "concepts"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    },
+    {
+      "key": "add_note",
+      "name": "add_note",
+      "description": "Add a teacher note for future sessions.\n\nArgs:\n    note_text: The observation or note to record\n\nReturns:\n    Confirmation with note ID",
+      "input_schema": {
+        "properties": {
+          "note_text": {
+            "title": "Note Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note_text"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    },
+    {
+      "key": "update_note",
+      "name": "update_note",
+      "description": "Update an existing note.\n\nArgs:\n    note_id: ID of the note to update\n    new_text: New text for the note\n\nReturns:\n    Confirmation or error message",
+      "input_schema": {
+        "properties": {
+          "note_id": {
+            "title": "Note Id",
+            "type": "integer"
+          },
+          "new_text": {
+            "title": "New Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note_id",
+          "new_text"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    },
+    {
+      "key": "delete_note",
+      "name": "delete_note",
+      "description": "Delete a note by ID.\n\nArgs:\n    note_id: ID of the note to delete\n\nReturns:\n    Confirmation or error message",
+      "input_schema": {
+        "properties": {
+          "note_id": {
+            "title": "Note Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "note_id"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    },
+    {
+      "key": "rename_concept",
+      "name": "rename_concept",
+      "description": "Rename an existing concept.\n\nArgs:\n    old_name: Current name of the concept\n    new_name: New name for the concept\n\nReturns:\n    Confirmation or error message",
+      "input_schema": {
+        "properties": {
+          "old_name": {
+            "title": "Old Name",
+            "type": "string"
+          },
+          "new_name": {
+            "title": "New Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "old_name",
+          "new_name"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    },
+    {
+      "key": "split_concept",
+      "name": "split_concept",
+      "description": "Split one concept into multiple new concepts, distributing review history.\n\nArgs:\n    old_name: Name of the concept to split\n    new_concepts: List of new concepts to create from the split\n\nReturns:\n    Summary of the split operation",
+      "input_schema": {
+        "$defs": {
+          "ConceptSplit": {
+            "description": "Model for splitting concepts.",
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "initial_difficulty": {
+                "$ref": "#/$defs/DifficultyRating"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "initial_difficulty"
+            ],
+            "title": "ConceptSplit",
+            "type": "object"
+          },
+          "DifficultyRating": {
+            "description": "Anki-style difficulty ratings for review performance.",
+            "enum": [
+              "again",
+              "hard",
+              "good",
+              "easy"
+            ],
+            "title": "DifficultyRating",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "old_name": {
+            "title": "Old Name",
+            "type": "string"
+          },
+          "new_concepts": {
+            "items": {
+              "$ref": "#/$defs/ConceptSplit"
+            },
+            "title": "New Concepts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "old_name",
+          "new_concepts"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    },
+    {
+      "key": "merge_concepts",
+      "name": "merge_concepts",
+      "description": "Merge multiple concepts into a single new concept.\n\nArgs:\n    old_names: Names of concepts to merge\n    new_concept: The new concept to create from the merge\n\nReturns:\n    Summary of the merge operation",
+      "input_schema": {
+        "$defs": {
+          "ConceptMerge": {
+            "description": "Model for merging concepts.",
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "difficulty_strategy": {
+                "$ref": "#/$defs/MergeStrategy"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "difficulty_strategy"
+            ],
+            "title": "ConceptMerge",
+            "type": "object"
+          },
+          "MergeStrategy": {
+            "description": "Strategies for merging concept stabilities.",
+            "enum": [
+              "worst",
+              "best",
+              "average"
+            ],
+            "title": "MergeStrategy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "old_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Old Names",
+            "type": "array"
+          },
+          "new_concept": {
+            "$ref": "#/$defs/ConceptMerge",
+            "title": "New Concept"
+          }
+        },
+        "required": [
+          "old_names",
+          "new_concept"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "enabled": true
+    }
+  ],
+  "prompts": [],
+  "resources": [],
+  "templates": [],
+  "capabilities": {
+    "tools": {
+      "listChanged": true
+    },
+    "resources": {
+      "subscribe": false,
+      "listChanged": false
+    },
+    "prompts": {
+      "listChanged": false
+    },
+    "logging": {}
+  }
+}

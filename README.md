@@ -34,6 +34,10 @@ An experimental MCP (Model Context Protocol) server that provides persistent mem
 - **FastMCP**: Pythonic MCP server framework
 - **SQLModel**: Combined Pydantic + SQLAlchemy for clean data models
 - **SQLite**: Simple, portable database for single-user experiments
+- **Database Location**: Stored in user data directory via `platformdirs`
+  - Linux: `~/.local/share/jp-learning-mcp/jp_tutor.db`
+  - macOS: `~/Library/Application Support/jp-learning-mcp/jp_tutor.db`
+  - Windows: `%APPDATA%\hiina\jp-learning-mcp\jp_tutor.db`
 
 ## Core Tools
 
