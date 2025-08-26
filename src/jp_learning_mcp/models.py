@@ -1,0 +1,152 @@
+"""SQLModel data models for the Japanese tutor MCP server."""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Optional
+
+from sqlmodel import Field, SQLModel
+
+
+class Concept(SQLModel, table=True):
+    """Represents a learnable unit of Japanese knowledge."""
+
+    name: str = Field(primary_key=True, description="Unique identifier for the concept")
+    description: str = Field(description="Detailed explanation of what this concept covers")
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    stability: float = Field(default=1.0, description="Base stability factor affecting decay rate")
+
+    def calculate_retrievability(self, review_history: list[ReviewHistory] | None = None) -> float:
+        """Calculate current retrievability based on review history and time decay."""
+        if not review_history:
+            return 0.1  # New concept, low initial retrievability
+
+        # Get the most recent review
+        last_review = max(review_history, key=lambda r: r.timestamp)
+
+        # Calculate time since last review in days
+        now = datetime.now(timezone.utc)
+        last_timestamp = last_review.timestamp
+
+        # Ensure timestamp is timezone-aware
+        if last_timestamp.tzinfo is None:
+            last_timestamp = last_timestamp.replace(tzinfo=timezone.utc)
+
+        time_diff = now - last_timestamp
+        days_since_review = time_diff.total_seconds() / (24 * 3600)
+
+        # Simple exponential decay: retrievability = stability * exp(-time / decay_constant)
+        # Decay constant of 7 means retrievability halves every ~5 days for stability=1
+        decay_constant = 7.0
+        retrievability = self.stability * math.exp(-days_since_review / decay_constant)
+
+        # Clamp between 0 and 1
+        return max(0.0, min(1.0, retrievability))
+
+    def update_stability_from_review(self, difficulty: str) -> None:
+        """Update stability based on review performance."""
+        # Adjust stability based on difficulty rating
+        if difficulty == "again":
+            self.stability *= 0.7  # Significant decrease
+        elif difficulty == "hard":
+            self.stability *= 0.85  # Moderate decrease
+        elif difficulty == "good":
+            self.stability *= 1.1  # Small increase
+        elif difficulty == "easy":
+            self.stability *= 1.3  # Larger increase
+
+        # Keep stability within reasonable bounds
+        self.stability = max(0.1, min(10.0, self.stability))
+
+
+class DifficultyRating(str, Enum):
+    """Anki-style difficulty ratings for review performance."""
+
+    AGAIN = "again"
+    HARD = "hard"
+    GOOD = "good"
+    EASY = "easy"
+
+
+class ReviewHistory(SQLModel, table=True):
+    """Records individual review sessions for concepts."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    concept_name: str = Field(foreign_key="concept.name", description="Reference to the concept reviewed")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    difficulty: DifficultyRating = Field(description="Anki-style difficulty rating")
+
+
+class Note(SQLModel, table=True):
+    """Freeform teacher observations that persist between sessions."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    note_text: str = Field(description="Teacher observation or note")
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    modified_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+# Response models for API tools - these don't need table=True
+class ConceptState(SQLModel):
+    """Represents the current state of a concept for API responses."""
+
+    name: str
+    description: str
+    retrievability: float
+    last_reviewed_ago: str  # Human readable like "3 days ago"
+
+
+class NoteState(SQLModel):
+    """Represents a note for API responses."""
+
+    id: int
+    note_text: str
+    created_ago: str  # Human readable like "2 hours ago"
+    modified_ago: str  # Human readable like "1 hour ago"
+
+
+class CurrentState(SQLModel):
+    """Complete current state response for get_current_state tool."""
+
+    concepts: list[ConceptState]
+    notes: list[NoteState]
+
+
+class ReviewUpdate(SQLModel):
+    """Single review update for batch_update_reviews tool."""
+
+    concept_name: str
+    difficulty: DifficultyRating
+
+
+class ConceptCreate(SQLModel):
+    """Model for creating new concepts."""
+
+    name: str
+    description: str
+
+
+class ConceptSplit(SQLModel):
+    """Model for splitting concepts."""
+
+    name: str
+    description: str
+    initial_difficulty: DifficultyRating  # How to rate the new concept based on old history
+
+
+class MergeStrategy(str, Enum):
+    """Strategies for merging concept stabilities."""
+
+    WORST = "worst"
+    BEST = "best"
+    AVERAGE = "average"
+
+
+class ConceptMerge(SQLModel):
+    """Model for merging concepts."""
+
+    name: str
+    description: str
+    difficulty_strategy: MergeStrategy

@@ -17,6 +17,8 @@ classifiers = [
 ]
 dependencies = [
     "fastmcp>=2.11.3",
+    "sqlmodel>=0.0.22",
+    "thefuzz>=0.22.1",
 ]
 
 [project.urls]

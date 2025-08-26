@@ -1,0 +1,353 @@
+"""Japanese Tutor MCP Server - Main server implementation with FastMCP."""
+
+from __future__ import annotations
+
+import statistics
+from typing import Optional
+
+from fastmcp import FastMCP
+from thefuzz import fuzz
+
+from .database import Database, get_human_readable_time
+from .models import (
+    ConceptCreate,
+    ConceptMerge,
+    ConceptSplit,
+    ConceptState,
+    CurrentState,
+    NoteState,
+    ReviewUpdate,
+)
+
+# Initialize FastMCP server
+mcp = FastMCP("JapaneseTutorMCP")
+
+# Initialize database
+db = Database()
+
+
+@mcp.tool
+def get_current_state() -> CurrentState:
+    """Load complete learning state with all concepts and notes.
+
+    Returns current retrievability for all concepts with human-readable timestamps,
+    plus all teacher notes. Called at session start to initialize AI context.
+    """
+    # Get all concepts and calculate their current state
+    concepts = db.get_all_concepts()
+    concept_states = []
+
+    for concept in concepts:
+        # Get review history for this concept
+        review_history = db.get_review_history(concept.name)
+        retrievability = concept.calculate_retrievability(review_history)
+
+        # Get human-readable time since last review
+        if review_history:
+            last_review = max(review_history, key=lambda r: r.timestamp)
+            last_reviewed_ago = get_human_readable_time(last_review.timestamp)
+        else:
+            last_reviewed_ago = "never reviewed"
+
+        concept_states.append(
+            ConceptState(
+                name=concept.name,
+                description=concept.description,
+                retrievability=retrievability,
+                last_reviewed_ago=last_reviewed_ago,
+            )
+        )
+
+    # Get all notes
+    notes = db.get_all_notes()
+    note_states = []
+
+    for note in notes:
+        note_states.append(
+            NoteState(
+                id=note.id,
+                note_text=note.note_text,
+                created_ago=get_human_readable_time(note.created_at),
+                modified_ago=get_human_readable_time(note.modified_at),
+            )
+        )
+
+    return CurrentState(concepts=concept_states, notes=note_states)
+
+
+@mcp.tool
+def batch_update_reviews(reviews: list[ReviewUpdate]) -> str:
+    """Update review history for multiple concepts after a learning session.
+
+    Args:
+        reviews: List of concept names with their difficulty ratings
+
+    Returns:
+        Summary of updates made
+    """
+    if not reviews:
+        return "No reviews provided"
+
+    updated_count = 0
+    errors = []
+
+    for review in reviews:
+        try:
+            db.add_review(review.concept_name, review.difficulty)
+            updated_count += 1
+        except ValueError as e:
+            errors.append(str(e))
+
+    result = f"Updated {updated_count} concept review(s)"
+    if errors:
+        result += f". Errors: {'; '.join(errors)}"
+
+    return result
+
+
+@mcp.tool
+def add_concepts(concepts: list[ConceptCreate]) -> str:
+    """Create new learnable concepts.
+
+    Args:
+        concepts: List of concepts to create with names and descriptions
+
+    Returns:
+        Summary of concepts created
+    """
+    if not concepts:
+        return "No concepts provided"
+
+    created_count = 0
+    errors = []
+
+    for concept in concepts:
+        try:
+            db.create_concept(concept.name, concept.description)
+            created_count += 1
+        except Exception as e:
+            errors.append(f"{concept.name}: {e!s}")
+
+    result = f"Created {created_count} new concept(s)"
+    if errors:
+        result += f". Errors: {'; '.join(errors)}"
+
+    return result
+
+
+@mcp.tool
+def add_note(note_text: str) -> str:
+    """Add a teacher note for future sessions.
+
+    Args:
+        note_text: The observation or note to record
+
+    Returns:
+        Confirmation with note ID
+    """
+    note = db.create_note(note_text)
+    return f"Added note #{note.id}: {note_text}"
+
+
+@mcp.tool
+def update_note(note_id: int, new_text: str) -> str:
+    """Update an existing note.
+
+    Args:
+        note_id: ID of the note to update
+        new_text: New text for the note
+
+    Returns:
+        Confirmation or error message
+    """
+    note = db.update_note(note_id, new_text)
+    if note:
+        return f"Updated note #{note_id}: {new_text}"
+    else:
+        return f"Note #{note_id} not found"
+
+
+@mcp.tool
+def delete_note(note_id: int) -> str:
+    """Delete a note by ID.
+
+    Args:
+        note_id: ID of the note to delete
+
+    Returns:
+        Confirmation or error message
+    """
+    success = db.delete_note(note_id)
+    if success:
+        return f"Deleted note #{note_id}"
+    else:
+        return f"Note #{note_id} not found"
+
+
+@mcp.tool
+def rename_concept(old_name: str, new_name: str) -> str:
+    """Rename an existing concept.
+
+    Args:
+        old_name: Current name of the concept
+        new_name: New name for the concept
+
+    Returns:
+        Confirmation or error message
+    """
+    try:
+        success = db.rename_concept(old_name, new_name)
+        if success:
+            return f"Renamed concept '{old_name}' to '{new_name}'"
+        else:
+            return f"Concept '{old_name}' not found"
+    except ValueError as e:
+        return f"Error: {e!s}"
+
+
+@mcp.tool
+def split_concept(old_name: str, new_concepts: list[ConceptSplit]) -> str:
+    """Split one concept into multiple new concepts, distributing review history.
+
+    Args:
+        old_name: Name of the concept to split
+        new_concepts: List of new concepts to create from the split
+
+    Returns:
+        Summary of the split operation
+    """
+    # First verify the old concept exists
+    old_concept = db.get_concept_by_name(old_name)
+    if not old_concept:
+        return f"Concept '{old_name}' not found"
+
+    if not new_concepts:
+        return "No new concepts provided"
+
+    # Create new concepts
+    created = []
+    for new_concept in new_concepts:
+        try:
+            concept = db.create_concept(new_concept.name, new_concept.description)
+
+            # Set initial stability based on old concept and initial difficulty
+            old_stability = old_concept.stability
+            if new_concept.initial_difficulty == "easy":
+                new_stability = old_stability * 1.2  # Better than average
+            elif new_concept.initial_difficulty == "good":
+                new_stability = old_stability  # Same as original
+            elif new_concept.initial_difficulty == "hard":
+                new_stability = old_stability * 0.8  # Worse than average
+            else:  # again
+                new_stability = old_stability * 0.5  # Much worse
+
+            # Update the concept's stability in database
+            with db.get_session() as session:
+                session.add(concept)
+                concept.stability = new_stability
+                session.commit()
+
+            # Add initial review based on split assessment
+            db.add_review(concept.name, new_concept.initial_difficulty)
+            created.append(concept.name)
+
+        except Exception as e:
+            return f"Error creating concept '{new_concept.name}': {e!s}"
+
+    # Delete old concept
+    db.delete_concept(old_name)
+
+    return f"Split '{old_name}' into {len(created)} concepts: {', '.join(created)}"
+
+
+@mcp.tool
+def merge_concepts(old_names: list[str], new_concept: ConceptMerge) -> str:
+    """Merge multiple concepts into a single new concept.
+
+    Args:
+        old_names: Names of concepts to merge
+        new_concept: The new concept to create from the merge
+
+    Returns:
+        Summary of the merge operation
+    """
+    if len(old_names) < 2:
+        return "Need at least 2 concepts to merge"
+
+    # Get all old concepts and verify they exist
+    old_concepts = []
+    for name in old_names:
+        concept = db.get_concept_by_name(name)
+        if not concept:
+            return f"Concept '{name}' not found"
+        old_concepts.append(concept)
+
+    # Calculate merged stability based on strategy
+    stabilities = [c.stability for c in old_concepts]
+
+    if new_concept.difficulty_strategy == "worst":
+        merged_stability = min(stabilities)
+    elif new_concept.difficulty_strategy == "best":
+        merged_stability = max(stabilities)
+    else:  # average
+        merged_stability = statistics.mean(stabilities)
+
+    # Create new concept
+    try:
+        concept = db.create_concept(new_concept.name, new_concept.description)
+
+        # Update stability in database
+        with db.get_session() as session:
+            session.add(concept)
+            concept.stability = merged_stability
+            session.commit()
+
+        # Add an initial review based on the merged stability
+        # Convert stability to difficulty rating
+        if merged_stability >= 1.5:
+            initial_difficulty = "easy"
+        elif merged_stability >= 1.0:
+            initial_difficulty = "good"
+        elif merged_stability >= 0.7:
+            initial_difficulty = "hard"
+        else:
+            initial_difficulty = "again"
+
+        db.add_review(concept.name, initial_difficulty)
+
+    except Exception as e:
+        return f"Error creating merged concept: {e!s}"
+
+    # Delete old concepts
+    for name in old_names:
+        db.delete_concept(name)
+
+    return f"Merged {len(old_names)} concepts ({', '.join(old_names)}) into '{new_concept.name}'"
+
+
+def find_similar_concept(name: str, threshold: int = 80) -> Optional[str]:
+    """Find a concept with similar name using fuzzy matching.
+
+    Args:
+        name: Name to search for
+        threshold: Minimum similarity score (0-100)
+
+    Returns:
+        Name of most similar concept if found, None otherwise
+    """
+    concepts = db.get_all_concepts()
+
+    best_match = None
+    best_score = 0
+
+    for concept in concepts:
+        score = fuzz.ratio(name.lower(), concept.name.lower())
+        if score > best_score and score >= threshold:
+            best_score = score
+            best_match = concept.name
+
+    return best_match
+
+
+if __name__ == "__main__":
+    mcp.run()
