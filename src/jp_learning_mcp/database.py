@@ -7,9 +7,10 @@ from pathlib import Path
 
 import platformdirs
 from sqlalchemy import desc
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from .models import Concept, Note, ReviewHistory
+from .models import Concept, ConceptStateEnum, Note, ReviewHistory
 
 
 def get_human_readable_time(dt: datetime) -> str:
@@ -53,6 +54,9 @@ class Database:
 
         # Create all tables
         SQLModel.metadata.create_all(self.engine)
+
+        # Run migration to set initial states for existing concepts
+        self._migrate_concept_states()
 
     def get_session(self) -> Session:
         """Get a database session."""
@@ -191,3 +195,46 @@ class Database:
             session.delete(concept)
             session.commit()
             return True
+
+    def _migrate_concept_states(self) -> None:
+        """Migrate existing concepts to have appropriate initial states.
+
+        Migration logic:
+        - Concepts with no review history → NEW state (default, no change needed)
+        - Concepts with review history → REVIEW state (they were already being practiced)
+
+        This is called automatically during Database initialization.
+        Handles schema evolution gracefully - if new columns don't exist yet,
+        SQLModel will create them with defaults.
+        """
+        try:
+            with self.get_session() as session:
+                # Get all concepts that might need migration
+                # (only concepts that have reviews but are still in NEW state)
+                concepts = session.exec(select(Concept)).all()
+
+                updated_count = 0
+                for concept in concepts:
+                    # Check if this concept has review history
+                    reviews = session.exec(
+                        select(ReviewHistory).where(ReviewHistory.concept_name == concept.name)
+                    ).all()
+
+                    # If concept has reviews but is still in NEW state, migrate to REVIEW
+                    if reviews and concept.concept_state == ConceptStateEnum.NEW:
+                        concept.concept_state = ConceptStateEnum.REVIEW
+                        session.add(concept)
+                        updated_count += 1
+
+                if updated_count > 0:
+                    session.commit()
+                    # Note: We don't print/log here to avoid output during normal operation
+                    # The migration is transparent to users
+
+        except (OperationalError, AttributeError):
+            # If migration fails due to missing columns (OperationalError) or
+            # other schema issues (AttributeError), continue silently.
+            # The schema will be created properly by SQLModel.metadata.create_all()
+            # and subsequent operations will work correctly.
+            # This handles the upgrade case gracefully.
+            pass

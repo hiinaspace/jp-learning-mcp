@@ -9,7 +9,7 @@ from enum import Enum
 from sqlmodel import Field, SQLModel
 
 
-class ConceptState(str, Enum):
+class ConceptStateEnum(str, Enum):
     """FSRS-inspired states for concept learning progression."""
 
     NEW = "new"  # Never introduced/practiced
@@ -27,7 +27,7 @@ class Concept(SQLModel, table=True):
     stability: float = Field(default=1.0, description="Base stability factor affecting decay rate")
 
     # FSRS-inspired state fields
-    concept_state: ConceptState = Field(default=ConceptState.NEW, description="Current learning state")
+    concept_state: ConceptStateEnum = Field(default=ConceptStateEnum.NEW, description="Current learning state")
     learning_step: int = Field(
         default=0, description="Current step in learning progression (0=new, 1=first interval, etc.)"
     )
