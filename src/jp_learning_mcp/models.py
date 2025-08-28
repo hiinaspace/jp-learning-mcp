@@ -9,6 +9,15 @@ from enum import Enum
 from sqlmodel import Field, SQLModel
 
 
+class ConceptState(str, Enum):
+    """FSRS-inspired states for concept learning progression."""
+
+    NEW = "new"  # Never introduced/practiced
+    LEARNING = "learning"  # Being introduced with fixed short intervals
+    REVIEW = "review"  # Using full DSR memory model
+    RELEARNING = "relearning"  # Was mastered but performance degraded
+
+
 class Concept(SQLModel, table=True):
     """Represents a learnable unit of Japanese knowledge."""
 
@@ -16,6 +25,13 @@ class Concept(SQLModel, table=True):
     description: str = Field(description="Detailed explanation of what this concept covers")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     stability: float = Field(default=1.0, description="Base stability factor affecting decay rate")
+
+    # FSRS-inspired state fields
+    concept_state: ConceptState = Field(default=ConceptState.NEW, description="Current learning state")
+    learning_step: int = Field(
+        default=0, description="Current step in learning progression (0=new, 1=first interval, etc.)"
+    )
+    graduated_at: datetime | None = Field(default=None, description="When concept graduated from learning to review")
 
     def calculate_retrievability(self, review_history: list[ReviewHistory] | None = None) -> float:
         """Calculate current retrievability based on review history and time decay."""
