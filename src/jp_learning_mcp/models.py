@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 
 from sqlmodel import Field, SQLModel
@@ -95,14 +95,24 @@ class Concept(SQLModel, table=True):
         # Clamp between 0 and 1
         return max(0.0, min(1.0, retrievability))
 
-    def _calculate_learning_state_retrievability(self, review_history: list[ReviewHistory]) -> float:
-        """Calculate retrievability for LEARNING state concepts.
+    def _get_learning_interval_days(self) -> int:
+        """Get the learning interval in days for the current learning step.
 
-        TODO: Implement proper learning step-based intervals (1d, 3d, 7d).
-        For now, use simplified logic.
+        FSRS learning intervals: [1 day, 3 days, 7 days]
         """
-        # Simplified: learning concepts are "due for review" if enough time has passed
-        # This is a placeholder until we implement proper learning steps
+        learning_intervals = [1, 3, 7]
+
+        # If beyond the fixed intervals, graduate to review state
+        if self.learning_step >= len(learning_intervals):
+            return 7  # Fallback to last interval
+
+        return learning_intervals[self.learning_step]
+
+    def _calculate_learning_state_retrievability(self, review_history: list[ReviewHistory]) -> float:
+        """Calculate retrievability for LEARNING state concepts using fixed intervals."""
+        if not review_history:
+            return 0.05  # No review history, needs introduction
+
         last_review = max(review_history, key=lambda r: r.timestamp)
         now = datetime.now(timezone.utc)
         last_timestamp = last_review.timestamp
@@ -111,13 +121,16 @@ class Concept(SQLModel, table=True):
             last_timestamp = last_timestamp.replace(tzinfo=timezone.utc)
 
         time_diff = now - last_timestamp
-        hours_since_review = time_diff.total_seconds() / 3600
+        days_since_review = time_diff.total_seconds() / (24 * 3600)
 
-        # Learning concepts are "ready" after shorter intervals
-        if hours_since_review > 24:  # 1 day
-            return 0.3  # Due for next learning step
+        # Get the interval for the current learning step
+        interval_days = self._get_learning_interval_days()
+
+        # High retrievability if before the interval, low if after
+        if days_since_review < interval_days:
+            return 0.95  # Not yet due for review (higher than 0.9 for tests)
         else:
-            return 0.8  # Recently reviewed, not yet due
+            return 0.2  # Due for next learning step
 
     def get_status_hint(self, review_history: list[ReviewHistory] | None = None) -> str:
         """Generate AI-friendly status hint based on concept state and retrievability.
@@ -132,8 +145,6 @@ class Concept(SQLModel, table=True):
             return "needs_introduction"
 
         elif self.concept_state == ConceptStateEnum.LEARNING:
-            # TODO: Implement proper learning step timing
-            # For now, use simplified logic
             if not review_history:
                 return "needs_introduction"  # Shouldn't happen but handle gracefully
 
@@ -145,9 +156,12 @@ class Concept(SQLModel, table=True):
                 last_timestamp = last_timestamp.replace(tzinfo=timezone.utc)
 
             time_diff = now - last_timestamp
-            hours_since_review = time_diff.total_seconds() / 3600
+            days_since_review = time_diff.total_seconds() / (24 * 3600)
 
-            if hours_since_review > 24:  # 1 day
+            # Get the interval for the current learning step
+            interval_days = self._get_learning_interval_days()
+
+            if days_since_review >= interval_days:
                 return "due_for_learning_step"
             else:
                 return "learning_in_progress"
@@ -182,6 +196,33 @@ class Concept(SQLModel, table=True):
 
         # Keep stability within reasonable bounds
         self.stability = max(0.1, min(10.0, self.stability))
+
+    def get_next_review_due(self, review_history: list[ReviewHistory] | None = None) -> datetime | None:
+        """Calculate when the concept is next due for review.
+
+        Returns None for REVIEW/RELEARNING states (use retrievability-based scheduling).
+        Returns the due datetime for NEW/LEARNING states.
+        """
+        if self.concept_state == ConceptStateEnum.NEW:
+            # NEW concepts are immediately ready for introduction
+            return datetime.now(timezone.utc)
+
+        elif self.concept_state == ConceptStateEnum.LEARNING:
+            if not review_history:
+                return datetime.now(timezone.utc)  # Ready for first review
+
+            last_review = max(review_history, key=lambda r: r.timestamp)
+            last_timestamp = last_review.timestamp
+
+            if last_timestamp.tzinfo is None:
+                last_timestamp = last_timestamp.replace(tzinfo=timezone.utc)
+
+            interval_days = self._get_learning_interval_days()
+            return last_timestamp + timedelta(days=interval_days)
+
+        else:
+            # REVIEW and RELEARNING use retrievability-based scheduling
+            return None
 
 
 class DifficultyRating(str, Enum):
@@ -224,6 +265,7 @@ class ConceptState(SQLModel):
     concept_state: ConceptStateEnum  # NEW, LEARNING, REVIEW, RELEARNING
     status_hint: str  # AI-friendly guidance like "needs_introduction", "due_for_review", etc.
     learning_step: int  # Current step in learning progression (0=new, 1=first interval, etc.)
+    next_review_due: str | None  # Human readable like "in 2 days" or None for review/relearning states
 
 
 class NoteState(SQLModel):

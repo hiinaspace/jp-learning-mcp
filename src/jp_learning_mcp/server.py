@@ -8,7 +8,7 @@ from fastmcp import FastMCP
 from sqlmodel import select
 from thefuzz import fuzz
 
-from .database import Database, get_human_readable_time
+from .database import Database, get_human_readable_future_time, get_human_readable_time
 from .models import (
     Concept,
     ConceptCreate,
@@ -50,6 +50,10 @@ def get_current_state() -> CurrentState:
         else:
             last_reviewed_ago = "never reviewed"
 
+        # Get next review due time if applicable
+        next_review_dt = concept.get_next_review_due(review_history)
+        next_review_due = get_human_readable_future_time(next_review_dt) if next_review_dt else None
+
         concept_states.append(
             ConceptState(
                 name=concept.name,
@@ -59,6 +63,7 @@ def get_current_state() -> CurrentState:
                 concept_state=concept.concept_state,
                 status_hint=concept.get_status_hint(review_history),
                 learning_step=concept.learning_step,
+                next_review_due=next_review_due,
             )
         )
 

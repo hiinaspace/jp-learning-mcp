@@ -40,23 +40,24 @@ class TestConceptStateMigration:
         assert migrated_concept is not None
         assert migrated_concept.concept_state == ConceptStateEnum.NEW
 
-    def test_concepts_with_reviews_migrate_to_review(self, temp_db_path):
-        """Concepts with review history should migrate from NEW to REVIEW state."""
+    def test_concepts_with_reviews_transition_to_learning(self, temp_db_path):
+        """Concepts with review history should transition to LEARNING state initially."""
         # Create database and add a concept with reviews
         db = Database(temp_db_path)
         db.create_concept("practiced-concept", "A concept that was practiced")
 
-        # Add some reviews
+        # Add some reviews (only 2 successful reviews)
         db.add_review("practiced-concept", "good")
         db.add_review("practiced-concept", "easy")
 
         # Create a new database instance (simulates app restart with migration)
         db2 = Database(temp_db_path)
 
-        # Verify concept migrated to REVIEW state
+        # Verify concept is in LEARNING state (needs 3 successful reviews to graduate)
         migrated_concept = db2.get_concept_by_name("practiced-concept")
         assert migrated_concept is not None
-        assert migrated_concept.concept_state == ConceptStateEnum.REVIEW
+        assert migrated_concept.concept_state == ConceptStateEnum.LEARNING
+        assert migrated_concept.learning_step == 1  # Two successful reviews → step 1
 
     def test_migration_is_idempotent(self, temp_db_path):
         """Running migration multiple times should be safe."""
@@ -67,7 +68,7 @@ class TestConceptStateMigration:
         db.create_concept("new-concept", "Never practiced")
         db.create_concept("practiced-concept", "Has reviews")
 
-        # Add reviews to one concept
+        # Add reviews to one concept (only 1 successful review)
         db.add_review("practiced-concept", "good")
 
         # Create multiple database instances (multiple migrations)
@@ -81,7 +82,7 @@ class TestConceptStateMigration:
         assert new_final is not None
         assert practiced_final is not None
         assert new_final.concept_state == ConceptStateEnum.NEW
-        assert practiced_final.concept_state == ConceptStateEnum.REVIEW
+        assert practiced_final.concept_state == ConceptStateEnum.LEARNING  # Only 1 successful review
 
     def test_mixed_migration_scenario(self, temp_db_path):
         """Test migration with a mix of new and practiced concepts."""
@@ -114,6 +115,11 @@ class TestConceptStateMigration:
             assert concept is not None
 
             if should_have_reviews:
-                assert concept.concept_state == ConceptStateEnum.REVIEW, f"{name} should be REVIEW"
+                if name == "practiced-lots":
+                    # 3 successful reviews → graduated to REVIEW
+                    assert concept.concept_state == ConceptStateEnum.REVIEW, f"{name} should be REVIEW"
+                else:
+                    # 1 successful review → still in LEARNING
+                    assert concept.concept_state == ConceptStateEnum.LEARNING, f"{name} should be LEARNING"
             else:
                 assert concept.concept_state == ConceptStateEnum.NEW, f"{name} should be NEW"

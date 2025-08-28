@@ -38,6 +38,32 @@ def get_human_readable_time(dt: datetime) -> str:
         return f"{days} day{'s' if days != 1 else ''} ago"
 
 
+def get_human_readable_future_time(dt: datetime) -> str:
+    """Convert a future datetime to human-readable relative time."""
+    now = datetime.now(timezone.utc)
+
+    # Ensure dt is timezone-aware
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+
+    diff = dt - now
+    total_seconds = diff.total_seconds()
+
+    if total_seconds < 0:
+        return "now"  # Already due
+    elif total_seconds < 60:
+        return "now"
+    elif total_seconds < 3600:  # Less than 1 hour
+        minutes = int(total_seconds // 60)
+        return f"in {minutes} minute{'s' if minutes != 1 else ''}"
+    elif total_seconds < 24 * 3600:  # Less than 1 day
+        hours = int(total_seconds // 3600)
+        return f"in {hours} hour{'s' if hours != 1 else ''}"
+    else:
+        days = int(total_seconds // (24 * 3600))
+        return f"in {days} day{'s' if days != 1 else ''}"
+
+
 class Database:
     """Database connection and operations manager."""
 
@@ -101,17 +127,45 @@ class Database:
                 msg = f"Concept '{concept_name}' not found"
                 raise ValueError(msg)
 
-            # If this is the first review for a NEW concept, transition it to REVIEW state
+            # Handle state transitions
             if concept.concept_state == ConceptStateEnum.NEW:
-                # Check if this is truly the first review
+                # First review moves from NEW to LEARNING state
+                concept.concept_state = ConceptStateEnum.LEARNING
+                concept.learning_step = 0  # Start at step 0, will be incremented below if successful
+
+            # Handle LEARNING state logic (including newly transitioned concepts)
+            if concept.concept_state == ConceptStateEnum.LEARNING:
+                # Check how many reviews this concept has had
                 existing_reviews = session.exec(
                     select(ReviewHistory).where(ReviewHistory.concept_name == concept_name)
                 ).all()
 
-                if not existing_reviews:
-                    # First review - transition to REVIEW state
-                    # TODO: Eventually this should go to LEARNING state first
-                    concept.concept_state = ConceptStateEnum.REVIEW
+                if difficulty in ["good", "easy"]:
+                    # For LEARNING concepts, we advance to the next step only after
+                    # sufficient successful reviews, not based on time
+                    successful_reviews = [r for r in existing_reviews if r.difficulty in ["good", "easy"]]
+
+                    # Count this review as successful (it will be added after this logic)
+                    total_successful = len(successful_reviews) + 1
+
+                    # Advance learning step based on total successful reviews
+                    if total_successful >= 3:
+                        # Graduate to REVIEW state after 3 successful reviews
+                        concept.concept_state = ConceptStateEnum.REVIEW
+                        concept.graduated_at = datetime.now(timezone.utc)
+                    elif total_successful == 2:
+                        concept.learning_step = 1  # Move to step 1 (3-day interval)
+                    elif total_successful == 1:
+                        concept.learning_step = 0  # Stay at step 0 (1-day interval)
+                elif difficulty in ["again", "hard"]:
+                    # After multiple attempts (including failures), move to REVIEW state
+                    # The concept has been practiced enough to graduate, even with poor performance
+                    if len(existing_reviews) >= 1:  # After 2nd review total (1 existing + 1 current)
+                        concept.concept_state = ConceptStateEnum.REVIEW
+                        concept.graduated_at = datetime.now(timezone.utc)
+                    else:
+                        # Reset learning step on failure
+                        concept.learning_step = 0
 
             # Add the review
             review = ReviewHistory(concept_name=concept_name, difficulty=difficulty)
@@ -232,9 +286,20 @@ class Database:
                         select(ReviewHistory).where(ReviewHistory.concept_name == concept.name)
                     ).all()
 
-                    # If concept has reviews but is still in NEW state, migrate to REVIEW
+                    # If concept has reviews but is still in NEW state, migrate to LEARNING
+                    # This matches the new NEW → LEARNING → REVIEW progression
                     if reviews and concept.concept_state == ConceptStateEnum.NEW:
-                        concept.concept_state = ConceptStateEnum.REVIEW
+                        concept.concept_state = ConceptStateEnum.LEARNING
+                        # Set learning step based on number of successful reviews
+                        successful_reviews = [r for r in reviews if r.difficulty in ["good", "easy"]]
+                        concept.learning_step = len(successful_reviews)
+
+                        # If they had enough successful reviews, graduate to REVIEW
+                        # For migration, be more lenient (2+ vs 3+ for new concepts)
+                        if len(successful_reviews) >= 2:
+                            concept.concept_state = ConceptStateEnum.REVIEW
+                            concept.graduated_at = datetime.now(timezone.utc)
+
                         session.add(concept)
                         updated_count += 1
 
