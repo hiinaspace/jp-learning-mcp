@@ -34,10 +34,45 @@ class Concept(SQLModel, table=True):
     graduated_at: datetime | None = Field(default=None, description="When concept graduated from learning to review")
 
     def calculate_retrievability(self, review_history: list[ReviewHistory] | None = None) -> float:
-        """Calculate current retrievability based on review history and time decay."""
-        if not review_history:
-            return 0.1  # New concept, low initial retrievability
+        """Calculate current retrievability based on concept state and review history.
 
+        Uses FSRS-inspired state-specific calculations:
+        - NEW: Very low retrievability (0.05) to indicate need for introduction
+        - LEARNING: Fixed interval-based logic (not implemented yet)
+        - REVIEW: Exponential decay based on stability and time
+        - RELEARNING: Similar to learning (not implemented yet)
+        """
+        # State-specific retrievability calculation
+        if self.concept_state == ConceptStateEnum.NEW:
+            # NEW concepts get consistently low retrievability
+            # This signals to AI tutor: "needs introduction"
+            return 0.05
+
+        # For other states, we need review history
+        if not review_history:
+            # This shouldn't happen for non-NEW concepts, but handle gracefully
+            return 0.1
+
+        if self.concept_state == ConceptStateEnum.REVIEW:
+            # Use the original exponential decay model for REVIEW concepts
+            return self._calculate_review_state_retrievability(review_history)
+
+        elif self.concept_state == ConceptStateEnum.LEARNING:
+            # TODO: Implement learning step-based retrievability
+            # For now, use simplified logic
+            return self._calculate_learning_state_retrievability(review_history)
+
+        elif self.concept_state == ConceptStateEnum.RELEARNING:
+            # TODO: Implement relearning retrievability
+            # For now, use review state logic
+            return self._calculate_review_state_retrievability(review_history)
+
+        else:
+            # Fallback for unknown states
+            return 0.1
+
+    def _calculate_review_state_retrievability(self, review_history: list[ReviewHistory]) -> float:
+        """Calculate retrievability for REVIEW state concepts using exponential decay."""
         # Get the most recent review
         last_review = max(review_history, key=lambda r: r.timestamp)
 
@@ -59,6 +94,30 @@ class Concept(SQLModel, table=True):
 
         # Clamp between 0 and 1
         return max(0.0, min(1.0, retrievability))
+
+    def _calculate_learning_state_retrievability(self, review_history: list[ReviewHistory]) -> float:
+        """Calculate retrievability for LEARNING state concepts.
+
+        TODO: Implement proper learning step-based intervals (1d, 3d, 7d).
+        For now, use simplified logic.
+        """
+        # Simplified: learning concepts are "due for review" if enough time has passed
+        # This is a placeholder until we implement proper learning steps
+        last_review = max(review_history, key=lambda r: r.timestamp)
+        now = datetime.now(timezone.utc)
+        last_timestamp = last_review.timestamp
+
+        if last_timestamp.tzinfo is None:
+            last_timestamp = last_timestamp.replace(tzinfo=timezone.utc)
+
+        time_diff = now - last_timestamp
+        hours_since_review = time_diff.total_seconds() / 3600
+
+        # Learning concepts are "ready" after shorter intervals
+        if hours_since_review > 24:  # 1 day
+            return 0.3  # Due for next learning step
+        else:
+            return 0.8  # Recently reviewed, not yet due
 
     def update_stability_from_review(self, difficulty: str) -> None:
         """Update stability based on review performance."""

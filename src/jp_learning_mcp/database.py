@@ -101,6 +101,18 @@ class Database:
                 msg = f"Concept '{concept_name}' not found"
                 raise ValueError(msg)
 
+            # If this is the first review for a NEW concept, transition it to REVIEW state
+            if concept.concept_state == ConceptStateEnum.NEW:
+                # Check if this is truly the first review
+                existing_reviews = session.exec(
+                    select(ReviewHistory).where(ReviewHistory.concept_name == concept_name)
+                ).all()
+
+                if not existing_reviews:
+                    # First review - transition to REVIEW state
+                    # TODO: Eventually this should go to LEARNING state first
+                    concept.concept_state = ConceptStateEnum.REVIEW
+
             # Add the review
             review = ReviewHistory(concept_name=concept_name, difficulty=difficulty)
             session.add(review)
