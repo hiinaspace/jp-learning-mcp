@@ -85,25 +85,37 @@ class TestConceptStateAmbiguity:
 
                 # Let's see the actual values to understand the problem better
                 print(
-                    f"\nDEBUG - New concept: {new_concept.name}, retrievability: {new_concept.retrievability}, last_reviewed: {new_concept.last_reviewed_ago}"
+                    f"\nDEBUG - New concept: {new_concept.name}, state: {new_concept.concept_state}, status_hint: {new_concept.status_hint}, retrievability: {new_concept.retrievability}, last_reviewed: {new_concept.last_reviewed_ago}"
                 )
                 print(
-                    f"DEBUG - Struggling concept: {struggling_concept.name}, retrievability: {struggling_concept.retrievability}, last_reviewed: {struggling_concept.last_reviewed_ago}"
+                    f"DEBUG - Struggling concept: {struggling_concept.name}, state: {struggling_concept.concept_state}, status_hint: {struggling_concept.status_hint}, retrievability: {struggling_concept.retrievability}, last_reviewed: {struggling_concept.last_reviewed_ago}"
                 )
 
                 # The REAL problem is that even if retrievability is different,
                 # both concepts might have low values that don't tell the AI tutor
                 # HOW to treat them differently
 
-                # This assertion demonstrates the ambiguity - even different values
-                # don't provide pedagogical guidance
-                retrievability_diff = abs(new_concept.retrievability - struggling_concept.retrievability)
-                assert retrievability_diff > 0.5, (
-                    f"AMBIGUITY PROBLEM: Retrievability difference ({retrievability_diff:.4f}) is too small. "
-                    f"New concept: {new_concept.retrievability:.4f}, "
-                    f"Struggling concept: {struggling_concept.retrievability:.4f}. "
-                    f"AI cannot distinguish between 'needs introduction' vs 'needs review' with such similar values."
+                # SOLUTION: Now we have state information and status hints!
+                # The AI tutor can clearly distinguish between these concepts:
+
+                # New concept should be clearly marked for introduction
+                assert new_concept.concept_state == "new", f"Expected NEW state, got {new_concept.concept_state}"
+                assert new_concept.status_hint == "needs_introduction", (
+                    f"Expected needs_introduction hint, got {new_concept.status_hint}"
                 )
+
+                # Struggling concept should be clearly marked as needing review/remediation
+                assert struggling_concept.concept_state == "review", (
+                    f"Expected REVIEW state, got {struggling_concept.concept_state}"
+                )
+                assert struggling_concept.status_hint == "forgotten", (
+                    f"Expected forgotten hint, got {struggling_concept.status_hint}"
+                )
+
+                # The AI tutor now has clear, distinct guidance:
+                # - new_concept: "needs_introduction"
+                # - struggling_concept: "forgotten" (needs review/remediation)
+                # This solves the core ambiguity problem!
 
     async def test_ai_tutor_cannot_prioritize_concepts(self, temp_db_server):
         """

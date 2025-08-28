@@ -119,6 +119,55 @@ class Concept(SQLModel, table=True):
         else:
             return 0.8  # Recently reviewed, not yet due
 
+    def get_status_hint(self, review_history: list[ReviewHistory] | None = None) -> str:
+        """Generate AI-friendly status hint based on concept state and retrievability.
+
+        Returns pedagogical guidance for the AI tutor:
+        - NEW: "needs_introduction"
+        - LEARNING: "due_for_learning_step" or "learning_in_progress"
+        - REVIEW: "due_for_review", "stable", or "forgotten"
+        - RELEARNING: "needs_remediation"
+        """
+        if self.concept_state == ConceptStateEnum.NEW:
+            return "needs_introduction"
+
+        elif self.concept_state == ConceptStateEnum.LEARNING:
+            # TODO: Implement proper learning step timing
+            # For now, use simplified logic
+            if not review_history:
+                return "needs_introduction"  # Shouldn't happen but handle gracefully
+
+            last_review = max(review_history, key=lambda r: r.timestamp)
+            now = datetime.now(timezone.utc)
+            last_timestamp = last_review.timestamp
+
+            if last_timestamp.tzinfo is None:
+                last_timestamp = last_timestamp.replace(tzinfo=timezone.utc)
+
+            time_diff = now - last_timestamp
+            hours_since_review = time_diff.total_seconds() / 3600
+
+            if hours_since_review > 24:  # 1 day
+                return "due_for_learning_step"
+            else:
+                return "learning_in_progress"
+
+        elif self.concept_state == ConceptStateEnum.REVIEW:
+            retrievability = self.calculate_retrievability(review_history)
+
+            if retrievability > 0.8:
+                return "stable"
+            elif retrievability > 0.3:
+                return "due_for_review"
+            else:
+                return "forgotten"
+
+        elif self.concept_state == ConceptStateEnum.RELEARNING:
+            return "needs_remediation"
+
+        else:
+            return "unknown_state"
+
     def update_stability_from_review(self, difficulty: str) -> None:
         """Update stability based on review performance."""
         # Adjust stability based on difficulty rating
@@ -170,6 +219,11 @@ class ConceptState(SQLModel):
     description: str
     retrievability: float
     last_reviewed_ago: str  # Human readable like "3 days ago"
+
+    # FSRS-inspired state information for AI tutor guidance
+    concept_state: ConceptStateEnum  # NEW, LEARNING, REVIEW, RELEARNING
+    status_hint: str  # AI-friendly guidance like "needs_introduction", "due_for_review", etc.
+    learning_step: int  # Current step in learning progression (0=new, 1=first interval, etc.)
 
 
 class NoteState(SQLModel):

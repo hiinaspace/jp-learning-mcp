@@ -56,6 +56,9 @@ def get_current_state() -> CurrentState:
                 description=concept.description,
                 retrievability=retrievability,
                 last_reviewed_ago=last_reviewed_ago,
+                concept_state=concept.concept_state,
+                status_hint=concept.get_status_hint(review_history),
+                learning_step=concept.learning_step,
             )
         )
 
