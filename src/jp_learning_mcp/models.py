@@ -298,6 +298,16 @@ class ConceptCreate(SQLModel):
     description: str
 
 
+class ConceptCreateAdvanced(SQLModel):
+    """Model for creating new concepts with initial state and parameters."""
+
+    name: str
+    description: str
+    initial_state: ConceptStateEnum = ConceptStateEnum.NEW
+    initial_stability: float | None = None  # For REVIEW/RELEARNING states
+    initial_learning_step: int = 0  # For LEARNING state
+
+
 class ConceptSplit(SQLModel):
     """Model for splitting concepts."""
 
@@ -320,3 +330,13 @@ class ConceptMerge(SQLModel):
     name: str
     description: str
     difficulty_strategy: MergeStrategy
+
+
+class ConceptStateOverride(SQLModel):
+    """Model for directly modifying a concept's learning state."""
+
+    concept_name: str
+    new_state: ConceptStateEnum
+    new_stability: float | None = None
+    new_learning_step: int | None = None
+    reason: str  # Documentation for why override was needed

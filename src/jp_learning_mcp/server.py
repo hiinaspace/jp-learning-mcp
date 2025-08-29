@@ -12,9 +12,11 @@ from .database import Database, get_human_readable_future_time, get_human_readab
 from .models import (
     Concept,
     ConceptCreate,
+    ConceptCreateAdvanced,
     ConceptMerge,
     ConceptSplit,
     ConceptState,
+    ConceptStateOverride,
     CurrentState,
     NoteState,
     ReviewUpdate,
@@ -138,6 +140,86 @@ def add_concepts(concepts: list[ConceptCreate]) -> str:
             errors.append(f"{concept.name}: {e!s}")
 
     result = f"Created {created_count} new concept(s)"
+    if errors:
+        result += f". Errors: {'; '.join(errors)}"
+
+    return result
+
+
+def _validate_advanced_concept(concept: ConceptCreateAdvanced) -> str | None:
+    """Validate parameters for advanced concept creation. Returns error message or None."""
+    if concept.initial_state in ["review", "relearning"] and concept.initial_stability is None:
+        return f"{concept.name}: REVIEW/RELEARNING states require initial_stability"
+
+    if concept.initial_stability is not None and concept.initial_stability <= 0:
+        return f"{concept.name}: initial_stability must be positive"
+
+    if concept.initial_learning_step < 0 or concept.initial_learning_step > 2:
+        return f"{concept.name}: initial_learning_step must be 0, 1, or 2"
+
+    return None
+
+
+@mcp.tool
+def add_concepts_advanced(concepts: list[ConceptCreateAdvanced]) -> str:
+    """Create new learnable concepts with initial states and parameters.
+
+    Allows creating concepts in different initial states:
+    - NEW: Default state, needs introduction (default)
+    - LEARNING: Concept in learning phase with fixed intervals
+    - REVIEW: Concept using spaced repetition (requires initial stability)
+    - RELEARNING: Concept that was mastered but needs review
+
+    Args:
+        concepts: List of concepts with initial state parameters
+
+    Returns:
+        Summary of concepts created
+    """
+    if not concepts:
+        return "No concepts provided"
+
+    created_count = 0
+    errors = []
+
+    for concept in concepts:
+        try:
+            # Validate parameters
+            validation_error = _validate_advanced_concept(concept)
+            if validation_error:
+                errors.append(validation_error)
+                continue
+
+            # Create concept with parameters
+            db_concept = db.create_concept(
+                name=concept.name,
+                description=concept.description,
+                initial_state=concept.initial_state,
+                initial_stability=concept.initial_stability,
+                initial_learning_step=concept.initial_learning_step,
+            )
+
+            # For REVIEW/RELEARNING concepts, add an initial review to establish history
+            # LEARNING concepts don't need an initial review - they'll get reviews through normal progression
+            if concept.initial_state in ["review", "relearning"]:
+                difficulty = "good"  # Default to good performance
+
+                # Adjust difficulty based on stability
+                if concept.initial_stability is not None:
+                    if concept.initial_stability >= 2.0:
+                        difficulty = "easy"  # High stability = easy recall
+                    elif concept.initial_stability < 0.7:
+                        difficulty = "hard"  # Low stability = difficult recall
+
+                # Add the initial review to establish history
+                db.add_review(db_concept.name, difficulty)
+
+            created_count += 1
+
+        except Exception as e:
+            errors.append(f"{concept.name}: {e!s}")
+
+    result = f"Created {created_count} advanced concept(s)"
     if errors:
         result += f". Errors: {'; '.join(errors)}"
 
@@ -345,6 +427,107 @@ def merge_concepts(old_names: list[str], new_concept: ConceptMerge) -> str:
         db.delete_concept(name)
 
     return f"Merged {len(old_names)} concepts ({', '.join(old_names)}) into '{new_concept.name}'"
+
+
+@mcp.tool
+def set_concept_state(override: ConceptStateOverride) -> str:
+    """Directly modify a concept's learning state and parameters.
+
+    This tool allows overriding the algorithm's assessment when the AI tutor
+    or student determines that a concept's state doesn't match its actual mastery.
+
+    Args:
+        override: State override parameters including concept name, new state,
+                  optional stability and learning step, plus reason for override
+
+    Returns:
+        Confirmation or error message
+    """
+    try:
+        # Validate parameters
+        if override.new_state in ["review", "relearning"] and override.new_stability is None:
+            return "Error: REVIEW/RELEARNING states require new_stability parameter"
+
+        if override.new_stability is not None and override.new_stability <= 0:
+            return "Error: new_stability must be positive"
+
+        if override.new_learning_step is not None and (
+            override.new_learning_step < 0 or override.new_learning_step > 2
+        ):
+            return "Error: new_learning_step must be 0, 1, or 2"
+
+        # Apply the state override
+        success = db.set_concept_state(
+            concept_name=override.concept_name,
+            new_state=override.new_state,
+            new_stability=override.new_stability,
+            new_learning_step=override.new_learning_step,
+        )
+
+        if not success:
+            return f"Concept '{override.concept_name}' not found"
+        else:
+            # Log the override reason (we could store this in a separate table in the future)
+            return f"Updated concept '{override.concept_name}' to {override.new_state.value} state. Reason: {override.reason}"
+
+    except Exception as e:
+        return f"Error updating concept state: {e!s}"
+
+
+@mcp.tool
+def batch_set_concept_states(overrides: list[ConceptStateOverride]) -> str:
+    """Modify multiple concepts' learning states in a batch operation.
+
+    Args:
+        overrides: List of state override parameters
+
+    Returns:
+        Summary of updates made
+    """
+    if not overrides:
+        return "No overrides provided"
+
+    updated_count = 0
+    errors = []
+
+    for override in overrides:
+        try:
+            # Validate parameters for each override
+            if override.new_state in ["review", "relearning"] and override.new_stability is None:
+                errors.append(f"{override.concept_name}: REVIEW/RELEARNING states require new_stability")
+                continue
+
+            if override.new_stability is not None and override.new_stability <= 0:
+                errors.append(f"{override.concept_name}: new_stability must be positive")
+                continue
+
+            if override.new_learning_step is not None and (
+                override.new_learning_step < 0 or override.new_learning_step > 2
+            ):
+                errors.append(f"{override.concept_name}: new_learning_step must be 0, 1, or 2")
+                continue
+
+            # Apply the state override
+            success = db.set_concept_state(
+                concept_name=override.concept_name,
+                new_state=override.new_state,
+                new_stability=override.new_stability,
+                new_learning_step=override.new_learning_step,
+            )
+
+            if success:
+                updated_count += 1
+            else:
+                errors.append(f"{override.concept_name}: concept not found")
+
+        except Exception as e:
+            errors.append(f"{override.concept_name}: {e!s}")
+
+    result = f"Updated {updated_count} concept state(s)"
+    if errors:
+        result += f". Errors: {'; '.join(errors)}"
+
+    return result
 
 
 def find_similar_concept(name: str, threshold: int = 80) -> str | None:

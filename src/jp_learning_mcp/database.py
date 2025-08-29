@@ -144,10 +144,34 @@ class Database:
             statement = select(ReviewHistory).where(ReviewHistory.concept_name == concept_name)
             return list(session.exec(statement).all())
 
-    def create_concept(self, name: str, description: str) -> Concept:
-        """Create a new concept."""
+    def create_concept(
+        self,
+        name: str,
+        description: str,
+        initial_state: ConceptStateEnum | None = None,
+        initial_stability: float | None = None,
+        initial_learning_step: int | None = None,
+    ) -> Concept:
+        """Create a new concept with optional initial state parameters."""
         with self.get_session() as session:
             concept = Concept(name=name, description=description)
+
+            # Set initial state if provided
+            if initial_state is not None:
+                concept.concept_state = initial_state
+
+            # Set initial stability if provided
+            if initial_stability is not None:
+                concept.stability = initial_stability
+
+            # Set initial learning step if provided
+            if initial_learning_step is not None:
+                concept.learning_step = initial_learning_step
+
+            # For non-NEW states, set graduated_at if transitioning to REVIEW
+            if initial_state == ConceptStateEnum.REVIEW:
+                concept.graduated_at = datetime.now(timezone.utc)
+
             session.add(concept)
             session.commit()
             session.refresh(concept)
@@ -296,6 +320,71 @@ class Database:
             # Delete the concept
             session.delete(concept)
             session.commit()
+            return True
+
+    def _determine_difficulty_from_stability(self, stability: float | None) -> str:
+        """Determine appropriate difficulty rating based on stability value."""
+        if stability is not None:
+            if stability >= 2.0:
+                return "easy"
+            elif stability >= 1.0:
+                return "good"
+            elif stability >= 0.7:
+                return "hard"
+            else:
+                return "again"
+        else:
+            return "good"  # Default
+
+    def set_concept_state(
+        self,
+        concept_name: str,
+        new_state: ConceptStateEnum,
+        new_stability: float | None = None,
+        new_learning_step: int | None = None,
+    ) -> bool:
+        """Directly modify a concept's learning state and parameters."""
+        with self.get_session() as session:
+            concept = session.exec(select(Concept).where(Concept.name == concept_name)).first()
+            if not concept:
+                return False
+
+            # Check if we need to add a review for REVIEW/RELEARNING states
+            existing_reviews = session.exec(
+                select(ReviewHistory).where(ReviewHistory.concept_name == concept_name)
+            ).all()
+            needs_initial_review = (
+                new_state in [ConceptStateEnum.REVIEW, ConceptStateEnum.RELEARNING] and len(existing_reviews) == 0
+            )
+
+            # Update state
+            concept.concept_state = new_state
+
+            # Update stability if provided
+            if new_stability is not None:
+                concept.stability = new_stability
+
+            # Update learning step if provided
+            if new_learning_step is not None:
+                concept.learning_step = new_learning_step
+
+            # Set graduated_at when transitioning to REVIEW state
+            if new_state == ConceptStateEnum.REVIEW and concept.graduated_at is None:
+                concept.graduated_at = datetime.now(timezone.utc)
+
+            # Clear graduated_at when moving away from REVIEW state
+            if new_state != ConceptStateEnum.REVIEW and concept.graduated_at is not None:
+                concept.graduated_at = None
+
+            session.add(concept)
+            session.commit()
+
+            # Add initial review if needed (after committing the concept state change)
+            if needs_initial_review:
+                difficulty = self._determine_difficulty_from_stability(new_stability)
+                # Add the initial review in a separate session to avoid interference with state transition logic
+                self.add_review(concept_name, difficulty)
+
             return True
 
     def _migrate_concept_states(self) -> None:
