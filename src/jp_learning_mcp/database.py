@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import platformdirs
-from sqlalchemy import desc
+from sqlalchemy import desc, text
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine, select
 
@@ -81,12 +81,48 @@ class Database:
         # Create all tables
         SQLModel.metadata.create_all(self.engine)
 
+        # Run schema migration for new columns
+        self._migrate_schema()
+
         # Run migration to set initial states for existing concepts
         self._migrate_concept_states()
 
     def get_session(self) -> Session:
         """Get a database session."""
         return Session(self.engine)
+
+    def _migrate_schema(self) -> None:
+        """Add new columns to existing tables if they don't exist."""
+        with self.get_session() as session:
+            try:
+                # Check if the new columns exist by trying to select them
+                session.exec(select(Concept.concept_state, Concept.learning_step, Concept.graduated_at).limit(1))
+            except OperationalError:
+                # Columns don't exist, add them with ALTER TABLE
+                try:
+                    # Add new columns without defaults first
+                    session.execute(text("ALTER TABLE concept ADD COLUMN concept_state TEXT"))
+                    session.execute(text("ALTER TABLE concept ADD COLUMN learning_step INTEGER"))
+                    session.execute(text("ALTER TABLE concept ADD COLUMN graduated_at TIMESTAMP"))
+
+                    # Now set default values for existing rows
+                    session.execute(text("UPDATE concept SET concept_state = 'NEW' WHERE concept_state IS NULL"))
+                    session.execute(text("UPDATE concept SET learning_step = 0 WHERE learning_step IS NULL"))
+
+                    # Also fix any lowercase enum values from previous versions
+                    session.execute(text("UPDATE concept SET concept_state = 'NEW' WHERE concept_state = 'new'"))
+                    session.execute(
+                        text("UPDATE concept SET concept_state = 'LEARNING' WHERE concept_state = 'learning'")
+                    )
+                    session.execute(text("UPDATE concept SET concept_state = 'REVIEW' WHERE concept_state = 'review'"))
+                    session.execute(
+                        text("UPDATE concept SET concept_state = 'RELEARNING' WHERE concept_state = 'relearning'")
+                    )
+
+                    session.commit()
+                except OperationalError:
+                    # Columns might already exist or other error, continue silently
+                    session.rollback()
 
     def get_all_concepts(self) -> list[Concept]:
         """Get all concepts with their review history."""
